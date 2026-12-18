@@ -130,8 +130,23 @@ async function detect() {
   for(let i=0;i<plane;i++)for(let c=0;c<3;c++)rgb[c*plane+i]=pixels[4*i+c]/255;
   const tensor=new ort.Tensor("float32",rgb,[1,3,size,size]);
   const result=await model.run({[model.inputNames[0]]:tensor});
-  const out=result[model.outputNames[0]],n=out.dims[2],d=out.data;
-  if(out.dims.length!==3||out.dims[1]!==5)throw Error("Потребен е излез [1,5,N] за една класа.");
+  const out=result[model.outputNames[0]],d=out.data;
+  const [batch,rows,cols]=out.dims;
+  // YOLO26 end-to-end враќа редови [x1,y1,x2,y2,score,class_id].
+  // Координатите се во пиксели на сликата со сиви рабови.
+  if(batch===1 && cols===6){
+    const boxes=[];
+    for(let i=0;i<rows*6;i+=6){
+      const score=d[i+4];
+      if(d[i+5]!==0 || !(score>=run.threshold))continue;
+      const x=Math.max(0,(d[i]-dx)/k), y=Math.max(0,(d[i+1]-dy)/k);
+      const r=Math.min(raw.width,(d[i+2]-dx)/k), b=Math.min(raw.height,(d[i+3]-dy)/k);
+      if(r-x>=1 && b-y>=1)boxes.push({x,y,w:r-x,h:b-y,score});
+    }
+    return boxes;
+  }
+  if(batch!==1 || rows!==5)throw Error("Неподдржан излез: "+out.dims.join(" × "));
+  const n=cols;
   const candidates=[];
   // Суровиот излез содржи центар X, центар Y, ширина, висина и оценка за класата 0.
   for(let i=0;i<n;i++){
@@ -218,7 +233,16 @@ async function loop(cam) {
       }else render([]);
     }
     schedule(cam);
-  }catch(e){console.error(e);stop("Грешка при обработка · "+e.message);}
+  }catch(e){
+    console.error(e);
+    if(stream!==cam)return;
+    if(!running){stop("Грешка на камерата · "+e.message);return;}
+    // При грешка на моделот задржи го прегледот и овозможи повторен старт.
+    running=false;
+    run.end=new Date().toISOString();
+    $("status").textContent="Детекцијата е прекината · "+e.message;
+    schedule(cam);
+  }
   finally{if(busy){busy=false;if(!running)controls();}}
 }
 
