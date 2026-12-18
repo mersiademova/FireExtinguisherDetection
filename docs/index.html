@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="mk"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Попис на ПП апарати</title>
+<link rel="stylesheet" href="style.css">
+<header><b>◉ &nbsp; FIRE INVENTORY</b><span>Локална обработка во прелистувачот</span></header>
+<main>
+<section>
+<h1>Попис на ПП апарати</h1>
+<div id="stage"><canvas width="960" height="540"></canvas><div id="empty">Преглед од камерата</div></div>
+<video muted playsinline hidden></video>
+<div class="meters"><div>Во кадар<b id="visible">0</b></div><div>Изброени<b id="count">0</b></div><div>Разлика од планот<b id="delta">—</b></div><div>FPS<b id="fps">—</b></div></div>
+<p id="status" role="status">Подготовка…</p>
+</section>
+<aside>
+<h2>Локација</h2>
+<label>Зграда<input id="building" placeholder="Зграда 1" maxlength="50"></label>
+<div class="pair"><label>Кат<input id="floor" placeholder="1" maxlength="20"></label><label>Ходник<input id="hall" placeholder="А" maxlength="30"></label></div>
+<label>Според планот · опционално<input id="plan" type="number" min="0" max="9999" placeholder="Број апарати"></label>
+<label>Праг на доверба <output>50%</output><input type="range" id="conf" min="10" max="95" value="50"></label>
+<button id="start" disabled>Почни попис</button>
+<button id="stop" disabled>Заврши и затвори камера</button>
+<button id="save" disabled>Преземи CSV и фотографии (.zip)</button>
+<hr>
+<div id="camera">Камера · поврзување…</div>
+<button id="retry">Вклучи камера</button>
+<div id="model">Модел · вчитување…</div>
+<label class="file">Избери локален ONNX<input id="file" type="file" accept=".onnx"></label>
+</aside>
+<section class="bottom"><h2>Потврдени детекции</h2><p>Жолта рамка · во проверка &nbsp; / &nbsp; Зелена рамка · изброен ID</p><div id="photos"></div></section>
+</main>
+<script src="lib/ort.wasm.min.js"></script><script src="lib/jszip.min.js"></script><script src="app.js"></script></html>
