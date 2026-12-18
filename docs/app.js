@@ -30,6 +30,7 @@ async function load(file) {
   loading=true; controls();
   $("model").textContent="Вчитување ONNX…";
   try {
+    ort.env.wasm.proxy=true;
     ort.env.wasm.numThreads=1;
     ort.env.wasm.wasmPaths=new URL("./lib/",location.href).href;
     const data=file ? new Uint8Array(await file.arrayBuffer()) : "best.onnx";
@@ -63,7 +64,7 @@ async function openCamera(token) {
     raw.height=video.videoHeight; screenCanvas.height=raw.height+62;
     $("empty").hidden=true; $("camera").textContent="● Камера во живо";
     cam.getVideoTracks()[0].onended=()=>{if(cam===stream)stop("Прекинат видеосигнал.");};
-    schedule(cam);
+    preview(cam);
     return true;
   } catch(e) {
     if(token!==generation)return false;
@@ -194,7 +195,7 @@ function track(boxes,now) {
 }
 function render(boxes) {
   const {width:w,height:h}=raw;
-  ctx.drawImage(raw,0,0);ctx.font="bold 16px sans-serif";
+  ctx.drawImage(video,0,0,w,h);ctx.font="bold 16px sans-serif";
   for(const b of boxes){
     ctx.strokeStyle=ctx.fillStyle=b.track.counted?"#60e6bf":"#ffcd68";
     ctx.lineWidth=3;ctx.strokeRect(b.x,b.y,b.w,b.h);
@@ -204,46 +205,45 @@ function render(boxes) {
   }
   ctx.fillStyle="#102539";ctx.fillRect(0,h,w,62);ctx.fillStyle="white";
   if(!running){ctx.fillText("Преглед · пописот не е започнат",12,h+36);return;}
-  const count=run.photos.length,fps=(1000*run.frames/run.ms).toFixed(1);
+  const count=run.photos.length,fps=(1000*run.frames/Math.max(1,run.ms)).toFixed(1);
   $("visible").textContent=boxes.length;$("count").textContent=count;
   $("delta").textContent=run.plan===""?"—":count-Number(run.plan);$("fps").textContent=fps;
   ctx.fillText(run.location.join(" / "),12,h+24,w-24);
   ctx.fillText("Во кадар "+boxes.length+"    Изброени "+count+"    FPS "+fps,12,h+49,w-24);
 }
-function schedule(cam) {
-  if(video.requestVideoFrameCallback)video.requestVideoFrameCallback(()=>loop(cam));
-  else requestAnimationFrame(()=>{
-    const n=video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
-    if(cam!==stream)return;
-    if(cam.previous===n)return schedule(cam);
-    cam.previous=n;loop(cam);
-  });
-}
-async function loop(cam) {
+// Прегледот продолжува додека ONNX работи во Web Worker.
+// Се задржува само еден кадар за анализа, без редица стари кадри.
+function preview(cam){
   if(stream!==cam)return;
+  requestAnimationFrame(()=>preview(cam));
+  if(video.readyState<2)return;
+  render(running ? (run.boxes || []) : []);
+  if(!running || busy)return;
+  const frame=video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
+  if(frame===run.previous)return;
+  run.previous=frame;
+  analyze(cam,run);
+}
+async function analyze(cam,session){
+  busy=true;
   try{
-    if(video.readyState>=2){
-      raw.getContext("2d").drawImage(video,0,0,raw.width,raw.height);
-      if(running){
-        busy=true;
-        const now=performance.now(),boxes=await detect();
-        if(!running||stream!==cam)return;
-        track(boxes,now);
-        run.first ??= now;run.frames++;run.ms=Math.max(1,performance.now()-run.first);render(boxes);
-      }else render([]);
-    }
-    schedule(cam);
+    raw.getContext("2d").drawImage(video,0,0,raw.width,raw.height);
+    const now=performance.now(),boxes=await detect();
+    if(!running||stream!==cam||run!==session)return;
+    track(boxes,now);
+    session.boxes=boxes;
+    session.first ??= now;
+    session.frames++;
+    session.ms=Math.max(1,performance.now()-session.first);
   }catch(e){
-    console.error(e);
-    if(stream!==cam)return;
-    if(!running){stop("Грешка на камерата · "+e.message);return;}
-    // При грешка на моделот задржи го прегледот и овозможи повторен старт.
+    if(stream!==cam||!running)return;
     running=false;
-    run.end=new Date().toISOString();
-    $("status").textContent="Детекцијата е прекината · "+e.message;
-    schedule(cam);
+    session.end=new Date().toISOString();
+    $("status").textContent="Грешка при детекција · "+e.message;
+  }finally{
+    busy=false;
+    if(!running)controls();
   }
-  finally{if(busy){busy=false;if(!running)controls();}}
 }
 
 // Во CSV заштити ги внесените текстуални полиња од толкување како формули.
