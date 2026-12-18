@@ -8,13 +8,20 @@ input.width = input.height = size;
 const prep = input.getContext("2d", {willReadFrequently:true});
 let model, stream, run, running=false, busy=false, loading=false, opening=false, saved=true;
 const fields=["building","floor","hall","plan","conf"];
+let pending=false, cameraTask, modelTask, generation=0;
 function controls() {
-  $("start").disabled = running || busy || !model || !stream || loading;
-  $("stop").disabled = !stream && !running;
-  $("save").disabled = running || busy || !run;
-  $("file").disabled = running || busy || loading;
-  $("retry").disabled = opening || !!stream || busy;
-  fields.forEach(id => $(id).disabled=running);
+  $("start").disabled = running || busy || pending;
+  $("start").textContent=running?"Попис во тек":pending?"Подготовка…":"Почни попис";
+  $("stop").disabled = !stream && !running && !pending && !opening;
+  $("stop").textContent=running?"Заврши и затвори камера":pending?"Откажи старт":"Затвори камера";
+  $("save").disabled = running || busy || pending || !run;
+  $("file").disabled = running || busy || pending || loading;
+  // Прегледот е опционален. Пописот може сам да ја отвори камерата.
+  $("retry").hidden = !!stream || opening || pending;
+  $("retry").style.display=$("retry").hidden?"none":"block";
+  $("retry").textContent="Само преглед на камерата";
+  $("retry").disabled = busy;
+  fields.forEach(id => $(id).disabled=running || pending);
 }
 $("conf").oninput=()=>document.querySelector("output").value=$("conf").value+"%";
 
@@ -35,13 +42,21 @@ async function load(file) {
     $("model").textContent="Неуспешно вчитување. Избери ONNX од export_model.py."+(model?" Активен е претходниот модел.":"");
   } finally {loading=false;controls();}
 }
-$("file").onchange=e=>{if(e.target.files[0])load(e.target.files[0]);};
+$("file").onchange=e=>{if(e.target.files[0])modelTask=load(e.target.files[0]);};
 
 // Секој кадар се копира пред пресметката за рамките да останат усогласени со сликата.
-async function camera() {
+// Ако страницата веќе побарала дозвола, почекај го истиот повик.
+function camera() {
+  if(opening)return cameraTask;
+  if(stream?.active)return Promise.resolve(true);
+  cameraTask=openCamera(generation);
+  return cameraTask;
+}
+async function openCamera(token) {
   opening=true; controls();
   try {
     const cam=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:"environment"},width:{ideal:960}}});
+    if(token!==generation){cam.getTracks().forEach(t=>t.stop());return false;}
     stream=cam; video.srcObject=cam; await video.play();
     if(stream!==cam)return;
     screenCanvas.width=raw.width=video.videoWidth;
@@ -49,12 +64,16 @@ async function camera() {
     $("empty").hidden=true; $("camera").textContent="● Камера во живо";
     cam.getVideoTracks()[0].onended=()=>{if(cam===stream)stop("Прекинат видеосигнал.");};
     schedule(cam);
+    return true;
   } catch(e) {
+    if(token!==generation)return false;
     stop("Дозволи камера преку HTTPS или localhost. "+e.message);
-  } finally {opening=false;controls();}
+  } finally {if(token===generation){opening=false;controls();}}
 }
 $("retry").onclick=camera;
 function stop(reason="") {
+  generation++;
+  pending=false;opening=false;
   running=false;
   if(run && !run.end)run.end=new Date().toISOString();
   stream?.getTracks().forEach(t=>t.stop());
@@ -66,12 +85,28 @@ function stop(reason="") {
 $("stop").onclick=()=>stop();
 window.addEventListener("pagehide",()=>stop());
 window.addEventListener("beforeunload",e=>{if(!saved){e.preventDefault();e.returnValue="";}});
-$("start").onclick=()=>{
+$("start").onclick=async()=>{
+  if(pending||running||busy)return;
   const location=fields.slice(0,3).map(id=>$(id).value.trim());
   if(!location.every(Boolean)||!$("plan").checkValidity()){
     $("status").textContent="Внеси зграда, кат и ходник. Планот е цел број или празно поле.";return;
   }
   if(!saved&&!confirm("Претходниот попис не е преземен. Да започне нов попис?"))return;
+  const token=generation;
+  pending=true;controls();
+  $("status").textContent="Се подготвуваат камерата и моделот…";
+  if(!model && !loading)modelTask=load();
+  const ready=await camera();
+  if(!ready || token!==generation)return;
+  await modelTask;
+  if(token!==generation)return;
+  pending=false;
+  if(!model || !stream?.active){
+    $("status").textContent=!model?"Не се вчита best.onnx. Избери локален ONNX и притисни Почни попис.":"Камерата е исклучена.";
+    controls();return;
+  }
+  $("visible").textContent=$("count").textContent="0";
+  $("fps").textContent=$("delta").textContent="—";
   run={location,plan:$("plan").value,threshold:Number($("conf").value)/100,
        start:new Date().toISOString(),tracks:[],photos:[],id:0,frames:0,ms:0};
   $("photos").replaceChildren();running=true;saved=false;
@@ -214,4 +249,4 @@ $("save").onclick=async()=>{
   finally{busy=false;controls();}
 };
 $("status").textContent="Дозволи пристап до камерата и внеси локација.";
-load();camera();
+modelTask=load();camera();
